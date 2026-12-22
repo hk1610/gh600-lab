@@ -1,0 +1,146 @@
+name: Agent Fix Issue
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: 'Issue number to fix'
+        required: true
+        type: string
+      mode:
+        description: 'plan or implement'
+        required: true
+        type: choice
+        options:
+          - plan
+          - implement
+
+# EXAM POINT 1: Least-privilege at top level
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+# EXAM POINT 2: Prevent infinite loop / duplicate runs
+concurrency:
+  group: agent-fix-${{ inputs.issue_number }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: inputs.mode == 'plan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # EXAM POINT 3: Only this job gets write, and only to contents
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: write
+    outputs:
+      plan_approved: ${{ steps.check.outputs.approved }}
+      branch_name: ${{ steps.branch.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create agent branch
+        id: branch
+        run: |
+          BRANCH="agent/issue-${{ inputs.issue_number }}-plan"
+          echo "name=$BRANCH" >> "$GITHUB_OUTPUT"
+          git checkout -b "$BRANCH"
+
+      - name: Install Copilot CLI
+        run: npm install -g @github/copilot
+
+      - name: Agent creates PLAN.md only
+        env:
+          # EXAM POINT 4: Use built-in token, NOT a PAT
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COPILOT_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+        run: |
+          copilot -p "Follow AGENTS.md. Read issue #${{ inputs.issue_number }}. Create PLAN.md only. Do NOT edit src/. Do NOT open PR yet." \
+            --allow-tool 'read' \
+            --allow-tool 'search' \
+            --allow-tool 'write(PLAN.md)' \
+            --deny-tool 'shell' \
+            --deny-tool 'write(src/**)'
+
+      - name: Commit plan
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add PLAN.md
+          git commit -m "agent: plan for issue #${{ inputs.issue_number }}"
+          git push origin HEAD
+
+      - name: Check plan exists
+        id: check
+        run: |
+          if [ -f PLAN.md ]; then
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            echo "Plan created. Waiting for human approval."
+          else
+            exit 1
+          fi
+
+  implement:
+    if: inputs.mode == 'implement'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # EXAM POINT 5: Environment = human approval gate
+    environment: agent-approval
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent/issue-${{ inputs.issue_number }}-plan
+
+      - name: Verify PLAN.md is approved
+        run: |
+          grep -q "APPROVED" PLAN.md || (echo "Plan not approved. Stopping." && exit 1)
+
+      - name: Install Copilot CLI
+        run: npm install -g @github/copilot
+
+      - name: Agent implements approved plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COPILOT_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+        run: |
+          copilot -p "Implement only the APPROVED PLAN.md. Fix src/app.py, add tests. Run tests." \
+            --allow-tool 'read' \
+            --allow-tool 'write(src/**)' \
+            --allow-tool 'write(tests/**)' \
+            --allow-tool 'shell(pytest)' \
+            --deny-tool 'write(.github/**)' \
+            --deny-tool 'shell(rm *)'
+
+      - name: Run tests - evidence
+        run: |
+          pip install pytest
+          pytest -v | tee test-evidence.txt
+
+      - name: Upload evidence artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-evidence
+          path: test-evidence.txt
+
+      - name: Open PR - agent proposes, human merges
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add src/ tests/
+          git commit -m "agent: fix issue #${{ inputs.issue_number }}"
+          git push origin HEAD
+          gh pr create \
+            --title "Agent fix for #${{ inputs.issue_number }}" \
+            --body "Plan: PLAN.md | Evidence: workflow run ${{ github.run_id }} | Tests: see artifact" \
+            --base main
