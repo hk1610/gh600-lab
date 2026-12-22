@@ -58,7 +58,7 @@ jobs:
         env:
           # EXAM POINT 4: Use built-in token, NOT a PAT
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COPILOT_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           copilot -p "Follow AGENTS.md. Read issue #${{ inputs.issue_number }}. Create PLAN.md only. Do NOT edit src/. Do NOT open PR yet." \
             --allow-tool 'read' \
@@ -110,7 +110,7 @@ jobs:
       - name: Agent implements approved plan
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COPILOT_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           copilot -p "Implement only the APPROVED PLAN.md. Fix src/app.py, add tests. Run tests." \
             --allow-tool 'read' \
