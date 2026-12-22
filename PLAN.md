@@ -1,5 +1,5 @@
 # Plan
-
+APPROVED
 ## Goal
 Fix the login bug for the `testuser` account described in issue #1.
 
